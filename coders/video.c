@@ -601,6 +601,35 @@ static MagickBooleanType WriteVIDEOImage(const ImageInfo *image_info,
   clone_images=CloneImageList(image,exception);
   if (clone_images == (Image *) NULL)
     return(MagickFalse);
+  /*
+    Coalesce frames for APNG: ffmpeg requires full-canvas images.
+  */
+  if (LocaleNCompare(image_info->magick,"APNG",MagickPathExtent) == 0)
+    {
+      Image
+        *coalesced;
+
+      MagickBooleanType
+        needs_coalesce;
+
+      needs_coalesce=MagickFalse;
+      for (p=clone_images; p != (Image *) NULL; p=GetNextImageInList(p))
+        if ((p->columns != clone_images->columns) ||
+            (p->rows != clone_images->rows) ||
+            (p->page.x != 0) || (p->page.y != 0))
+          {
+            needs_coalesce=MagickTrue;
+            break;
+          }
+      if (needs_coalesce != MagickFalse)
+        {
+          coalesced=CoalesceImages(clone_images,exception);
+          clone_images=DestroyImageList(clone_images);
+          if (coalesced == (Image *) NULL)
+            return(MagickFalse);
+          clone_images=coalesced;
+        }
+    }
   file=AcquireUniqueFileResource(basename);
   if (file != -1)
     file=close_utf8(file)-1;
