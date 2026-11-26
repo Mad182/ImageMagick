@@ -18,6 +18,7 @@
 #ifndef MAGICKCORE_QUANTUM_PRIVATE_H
 #define MAGICKCORE_QUANTUM_PRIVATE_H
 
+#include <stddef.h>
 #include "MagickCore/memory_.h"
 #include "MagickCore/cache.h"
 #include "MagickCore/image-private.h"
@@ -27,6 +28,9 @@
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
+
+#define MagickMax(x,y)  (((x) > (y)) ? (x) : (y))
+#define MagickMin(x,y)  (((x) < (y)) ? (x) : (y))
 
 typedef struct _QuantumState
 {
@@ -225,6 +229,18 @@ static inline unsigned char *PopLongPixel(const EndianType endian,
   return(pixels);
 }
 
+static inline unsigned char *PopLongLongPixel(const EndianType endian,
+  const MagickSizeType pixel,unsigned char *magick_restrict pixels)
+{
+  if (endian == LSBEndian)
+    {
+      pixels=PopLongPixel(endian,(unsigned int) pixel,pixels);
+      return(PopLongPixel(endian,(unsigned int) (pixel >> 32),pixels));
+    }
+  pixels=PopLongPixel(endian,(unsigned int) (pixel >> 32),pixels);
+  return(PopLongPixel(endian,(unsigned int) pixel,pixels));
+}
+
 static inline unsigned char *PopShortPixel(const EndianType endian,
   const unsigned short pixel,unsigned char *magick_restrict pixels)
 {
@@ -272,6 +288,28 @@ static inline const unsigned char *PushLongPixel(const EndianType endian,
   quantum|=((unsigned int) *pixels++ << 8);
   quantum|=((unsigned int) *pixels++);
   *pixel=quantum;
+  return(pixels);
+}
+
+static inline const unsigned char *PushLongLongPixel(const EndianType endian,
+  const unsigned char *magick_restrict pixels,
+  MagickSizeType *magick_restrict pixel)
+{
+  unsigned int
+    high,
+    low;
+
+  if (endian == LSBEndian)
+    {
+      pixels=PushLongPixel(endian,pixels,&low);
+      pixels=PushLongPixel(endian,pixels,&high);
+    }
+  else
+    {
+      pixels=PushLongPixel(endian,pixels,&high);
+      pixels=PushLongPixel(endian,pixels,&low);
+    }
+  *pixel=((MagickSizeType) high << 32) | (MagickSizeType) low;
   return(pixels);
 }
 
@@ -334,7 +372,7 @@ static inline Quantum ScaleAnyToQuantum(const QuantumAny quantum,
   return((Quantum) ((double) QuantumRange*(quantum*
     MagickSafeReciprocal((double) range))+0.5));
 #else
-  return((Quantum) ((double) QuantumRange*(quantum*
+  return((Quantum) ((double) QuantumRange*((double) quantum*
     MagickSafeReciprocal((double) range))));
 #endif
 }
@@ -342,15 +380,22 @@ static inline Quantum ScaleAnyToQuantum(const QuantumAny quantum,
 static inline QuantumAny ScaleQuantumToAny(const Quantum quantum,
   const QuantumAny range)
 {
-#if !defined(MAGICKCORE_HDRI_SUPPORT)
-  return((QuantumAny) ((double) range*quantum/QuantumRange));
-#else
+  double
+    value;
+
+#if defined(MAGICKCORE_HDRI_SUPPORT)
   if ((IsNaN(quantum) != 0) || (quantum <= 0.0f))
     return((QuantumAny) 0UL);
-  if (((double) range*quantum/(double) QuantumRange) >= 18446744073709551615.0)
-    return((QuantumAny) MagickULLConstant(18446744073709551615));
-  return((QuantumAny) (range*(double) quantum/(double) QuantumRange+0.5));
 #endif
+  if (quantum >= (Quantum) QuantumRange)
+    return(range);
+  value=(double) range*(double) quantum/(double) QuantumRange;
+#if defined(MAGICKCORE_HDRI_SUPPORT)
+  value+=0.5;
+#endif
+  if (value >= (double) range)
+    return(range);
+  return((QuantumAny) value);
 }
 
 #if (MAGICKCORE_QUANTUM_DEPTH == 8)
@@ -474,7 +519,7 @@ static inline Quantum ScaleLongLongToQuantum(const MagickSizeType value)
 #if !defined(MAGICKCORE_HDRI_SUPPORT)
   return((Quantum) ((value)/MagickULLConstant(281479271743489)));
 #else
-  return((Quantum) (value/281479271743489.0));
+  return((Quantum) ((double) value/281479271743489.0));
 #endif
 }
 

@@ -141,7 +141,6 @@ static inline ssize_t MagickWrite(int fd,const void *buffer,size_t extent)
   return((ssize_t) offset);
 }
 
-
 static inline int open_utf8(const char *path,int flags,mode_t mode)
 {
 #if !defined(MAGICKCORE_WINDOWS_SUPPORT) || defined(__CYGWIN__)

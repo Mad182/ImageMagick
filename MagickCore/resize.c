@@ -2012,11 +2012,13 @@ MagickExport Image *LiquidRescaleImage(const Image *image,const size_t columns,
     (size_t) lqr_carver_get_height(carver),MagickTrue,exception);
   if (rescale_image == (Image *) NULL)
     {
+      lqr_carver_destroy(carver);
       pixel_info=RelinquishVirtualMemory(pixel_info);
       return((Image *) NULL);
     }
   if (SetImageStorageClass(rescale_image,DirectClass,exception) == MagickFalse)
     {
+      lqr_carver_destroy(carver);
       pixel_info=RelinquishVirtualMemory(pixel_info);
       rescale_image=DestroyImage(rescale_image);
       return((Image *) NULL);
@@ -3401,6 +3403,10 @@ static MagickBooleanType HorizontalFilter(
     const Quantum
       *magick_restrict p;
 
+    const ssize_t
+      number_channels = (ssize_t) GetPixelChannels(image),
+      resize_channels = (ssize_t) GetPixelChannels(resize_image);
+
     ContributionInfo
       *magick_restrict contribution;
 
@@ -3408,10 +3414,18 @@ static MagickBooleanType HorizontalFilter(
       bisect,
       density;
 
+    PixelChannel
+      channel_map[MaxPixelChannels+1];
+
+    PixelTrait
+      resize_traits_map[MaxPixelChannels+1],
+      traits_map[MaxPixelChannels+1];
+
     Quantum
       *magick_restrict q;
 
     ssize_t
+      c,
       n,
       start,
       stop,
@@ -3454,11 +3468,26 @@ static MagickBooleanType HorizontalFilter(
         status=MagickFalse;
         continue;
       }
+    for (c=0; c < number_channels; c++)
+    {
+      channel_map[c]=GetPixelChannelChannel(image,c);
+      traits_map[c]=GetPixelChannelTraits(image,channel_map[c]);
+      resize_traits_map[c]=GetPixelChannelTraits(resize_image,channel_map[c]);
+    }
     for (y=0; y < (ssize_t) resize_image->rows; y++)
     {
       ssize_t
-        i;
+        i,
+        mask_offset;
 
+      /*
+        Initialize the destination write mask from the nearest source pixel.
+      */
+      mask_offset=y*(contribution[n-1].pixel-contribution[0].pixel+1)+
+        (contribution[(ssize_t) (MagickMin(MagickMax(bisect,(double) start),
+        (double) stop-1.0)+0.5)-start].pixel-contribution[0].pixel);
+      SetPixelWriteMask(resize_image,GetPixelWriteMask(image,p+mask_offset*
+        number_channels),q);
       for (i=0; i < (ssize_t) GetPixelChannels(image); i++)
       {
         double
@@ -3477,9 +3506,9 @@ static MagickBooleanType HorizontalFilter(
           j,
           k;
 
-        channel=GetPixelChannelChannel(image,i);
-        traits=GetPixelChannelTraits(image,channel);
-        resize_traits=GetPixelChannelTraits(resize_image,channel);
+        channel=channel_map[i];
+        traits=traits_map[i];
+        resize_traits=resize_traits_map[i];
         if ((traits == UndefinedPixelTrait) ||
             (resize_traits == UndefinedPixelTrait))
           continue;
@@ -3490,8 +3519,7 @@ static MagickBooleanType HorizontalFilter(
               stop-1.0)+0.5);
             k=y*(contribution[n-1].pixel-contribution[0].pixel+1)+
               (contribution[j-start].pixel-contribution[0].pixel);
-            SetPixelChannel(resize_image,channel,
-              p[k*(ssize_t) GetPixelChannels(image)+i],q);
+            SetPixelChannel(resize_image,channel,p[k*number_channels+i],q);
             continue;
           }
         pixel=0.0;
@@ -3505,7 +3533,7 @@ static MagickBooleanType HorizontalFilter(
               k=y*(contribution[n-1].pixel-contribution[0].pixel+1)+
                 (contribution[j].pixel-contribution[0].pixel);
               alpha=contribution[j].weight;
-              pixel+=alpha*(double) p[k*(ssize_t) GetPixelChannels(image)+i];
+              pixel+=alpha*(double) p[k*number_channels+i];
             }
             SetPixelChannel(resize_image,channel,ClampToQuantum(pixel),q);
             continue;
@@ -3519,14 +3547,14 @@ static MagickBooleanType HorizontalFilter(
           k=y*(contribution[n-1].pixel-contribution[0].pixel+1)+
             (contribution[j].pixel-contribution[0].pixel);
           alpha=contribution[j].weight*QuantumScale*
-            (double) GetPixelAlpha(image,p+k*(ssize_t) GetPixelChannels(image));
-          pixel+=alpha*(double) p[k*(ssize_t) GetPixelChannels(image)+i];
+            (double) GetPixelAlpha(image,p+k*number_channels);
+          pixel+=alpha*(double) p[k*number_channels+i];
           gamma+=alpha;
         }
         gamma=MagickSafeReciprocal(gamma);
         SetPixelChannel(resize_image,channel,ClampToQuantum(gamma*pixel),q);
       }
-      q+=(ptrdiff_t) GetPixelChannels(resize_image);
+      q+=(ptrdiff_t) resize_channels;
     }
     if (SyncCacheViewAuthenticPixels(resize_view,exception) == MagickFalse)
       status=MagickFalse;
@@ -3548,6 +3576,22 @@ static MagickBooleanType HorizontalFilter(
   image_view=DestroyCacheView(image_view);
   contributions=DestroyContributionTLS(contributions);
   return(status);
+}
+
+/*
+  VerticalFilter() filters a tile of adjacent columns per tap row, so each
+  tap row is read contiguously rather than a full row apart per sample.
+*/
+#define VerticalFilterTile  16
+
+static inline void VerticalFilterTap(double *magick_restrict pixel,
+  const Quantum *magick_restrict r,const double alpha,const ssize_t samples)
+{
+  ssize_t
+    i;
+
+  for (i=0; i < samples; i++)
+    pixel[i]+=alpha*(double) r[i];
 }
 
 static MagickBooleanType VerticalFilter(
@@ -3615,6 +3659,10 @@ static MagickBooleanType VerticalFilter(
     const Quantum
       *magick_restrict p;
 
+    const ssize_t
+      number_channels = (ssize_t) GetPixelChannels(image),
+      resize_channels = (ssize_t) GetPixelChannels(resize_image);
+
     ContributionInfo
       *magick_restrict contribution;
 
@@ -3622,11 +3670,23 @@ static MagickBooleanType VerticalFilter(
       bisect,
       density;
 
+    MagickBooleanType
+      blend;
+
+    PixelChannel
+      channel_map[MaxPixelChannels+1];
+
+    PixelTrait
+      resize_traits_map[MaxPixelChannels+1],
+      traits_map[MaxPixelChannels+1];
+
     Quantum
       *magick_restrict q;
 
     ssize_t
+      c,
       n,
+      nearest,
       start,
       stop,
       x;
@@ -3669,76 +3729,106 @@ static MagickBooleanType VerticalFilter(
         status=MagickFalse;
         continue;
       }
-    for (x=0; x < (ssize_t) resize_image->columns; x++)
+    blend=MagickFalse;
+    for (c=0; c < number_channels; c++)
     {
+      channel_map[c]=GetPixelChannelChannel(image,c);
+      traits_map[c]=GetPixelChannelTraits(image,channel_map[c]);
+      resize_traits_map[c]=GetPixelChannelTraits(resize_image,channel_map[c]);
+      if ((resize_traits_map[c] & BlendPixelTrait) != 0)
+        blend=MagickTrue;
+    }
+    nearest=(ssize_t) (MagickMin(MagickMax(bisect,(double) start),(double)
+      stop-1.0)+0.5)-start;
+    for (x=0; x < (ssize_t) resize_image->columns; x+=VerticalFilterTile)
+    {
+      double
+        alpha,
+        gamma[VerticalFilterTile],
+        pixel[VerticalFilterTile*MaxPixelChannels];
+
       ssize_t
-        i;
+        i,
+        j,
+        t,
+        tile;
 
-      for (i=0; i < (ssize_t) GetPixelChannels(image); i++)
+      /*
+        Accumulate each tap row of the tile into one sum per sample.
+      */
+      tile=MagickMin(VerticalFilterTile,(ssize_t) resize_image->columns-x);
+      (void) memset(pixel,0,(size_t) (tile*number_channels)*sizeof(*pixel));
+      (void) memset(gamma,0,sizeof(gamma));
+      for (j=0; j < n; j++)
       {
-        double
-          alpha,
-          gamma,
-          pixel;
+        const Quantum
+          *magick_restrict r;
 
-        PixelChannel
-          channel;
-
-        PixelTrait
-          resize_traits,
-          traits;
-
-        ssize_t
-          j,
-          k;
-
-        channel=GetPixelChannelChannel(image,i);
-        traits=GetPixelChannelTraits(image,channel);
-        resize_traits=GetPixelChannelTraits(resize_image,channel);
-        if ((traits == UndefinedPixelTrait) ||
-            (resize_traits == UndefinedPixelTrait))
-          continue;
-        if (((resize_traits & CopyPixelTrait) != 0) ||
-            (GetPixelWriteMask(resize_image,q) <= (QuantumRange/2)))
-          {
-            j=(ssize_t) (MagickMin(MagickMax(bisect,(double) start),(double)
-              stop-1.0)+0.5);
-            k=(ssize_t) ((contribution[j-start].pixel-contribution[0].pixel)*
-              (ssize_t) image->columns+x);
-            SetPixelChannel(resize_image,channel,p[k*(ssize_t)
-              GetPixelChannels(image)+i],q);
-            continue;
-          }
-        pixel=0.0;
-        if ((resize_traits & BlendPixelTrait) == 0)
+        r=p+((contribution[j].pixel-contribution[0].pixel)*(ssize_t)
+          image->columns+x)*number_channels;
+        if (blend == MagickFalse)
           {
             /*
-              No alpha blending.
+              The compiler vectorizes the tap only for a constant tile width.
             */
-            for (j=0; j < n; j++)
-            {
-              k=(ssize_t) ((contribution[j].pixel-contribution[0].pixel)*
-                (ssize_t) image->columns+x);
-              alpha=contribution[j].weight;
-              pixel+=alpha*(double) p[k*(ssize_t) GetPixelChannels(image)+i];
-            }
-            SetPixelChannel(resize_image,channel,ClampToQuantum(pixel),q);
+            if (tile == VerticalFilterTile)
+              VerticalFilterTap(pixel,r,contribution[j].weight,
+                VerticalFilterTile*number_channels);
+            else
+              VerticalFilterTap(pixel,r,contribution[j].weight,tile*
+                number_channels);
             continue;
           }
-        gamma=0.0;
-        for (j=0; j < n; j++)
+        for (t=0; t < tile; t++)
         {
-          k=(ssize_t) ((contribution[j].pixel-contribution[0].pixel)*
-            (ssize_t) image->columns+x);
           alpha=contribution[j].weight*QuantumScale*(double)
-           GetPixelAlpha(image,p+k*(ssize_t) GetPixelChannels(image));
-          pixel+=alpha*(double) p[k*(ssize_t) GetPixelChannels(image)+i];
-          gamma+=alpha;
+            GetPixelAlpha(image,r+t*number_channels);
+          gamma[t]+=alpha;
+          for (i=0; i < number_channels; i++)
+            pixel[t*number_channels+i]+=((resize_traits_map[i] &
+              BlendPixelTrait) != 0 ? alpha : contribution[j].weight)*
+              (double) r[t*number_channels+i];
         }
-        gamma=MagickSafeReciprocal(gamma);
-        SetPixelChannel(resize_image,channel,ClampToQuantum(gamma*pixel),q);
       }
-      q+=(ptrdiff_t) GetPixelChannels(resize_image);
+      for (t=0; t < tile; t++)
+      {
+        const Quantum
+          *magick_restrict s;
+
+        Quantum
+          *magick_restrict d;
+
+        /*
+          Initialize the destination write mask from the nearest source pixel.
+        */
+        s=p+(nearest*(ssize_t) image->columns+x+t)*number_channels;
+        d=q+(x+t)*resize_channels;
+        SetPixelWriteMask(resize_image,GetPixelWriteMask(image,s),d);
+        for (i=0; i < number_channels; i++)
+        {
+          PixelTrait
+            resize_traits;
+
+          resize_traits=resize_traits_map[i];
+          if ((traits_map[i] == UndefinedPixelTrait) ||
+              (resize_traits == UndefinedPixelTrait))
+            continue;
+          if (((resize_traits & CopyPixelTrait) != 0) ||
+              (GetPixelWriteMask(resize_image,d) <= (QuantumRange/2)))
+            {
+              SetPixelChannel(resize_image,channel_map[i],s[i],d);
+              continue;
+            }
+          if ((resize_traits & BlendPixelTrait) == 0)
+            {
+              SetPixelChannel(resize_image,channel_map[i],ClampToQuantum(
+                pixel[t*number_channels+i]),d);
+              continue;
+            }
+          SetPixelChannel(resize_image,channel_map[i],ClampToQuantum(
+            MagickSafeReciprocal(gamma[t])*pixel[t*number_channels+i]),d);
+        }
+      }
     }
     if (SyncCacheViewAuthenticPixels(resize_view,exception) == MagickFalse)
       status=MagickFalse;
@@ -3765,6 +3855,8 @@ static MagickBooleanType VerticalFilter(
 MagickExport Image *ResizeImage(const Image *image,const size_t columns,
   const size_t rows,const FilterType filter,ExceptionInfo *exception)
 {
+#define CachePenaltyFactor  1.15  /* penalty for column-wise traversal */
+
   double
     x_factor,
     y_factor;
@@ -3825,7 +3917,7 @@ MagickExport Image *ResizeImage(const Image *image,const size_t columns,
   if (resize_image != (Image *) NULL)
     {
       resize_filter=DestroyResizeFilter(resize_filter);
-      return(resize_image);
+      goto record_resize_transform;
     }
 #endif
   resize_image=CloneImage(image,columns,rows,MagickTrue,exception);
@@ -3834,7 +3926,7 @@ MagickExport Image *ResizeImage(const Image *image,const size_t columns,
       resize_filter=DestroyResizeFilter(resize_filter);
       return(resize_image);
     }
-  if (x_factor > y_factor)
+  if (x_factor > (CachePenaltyFactor*y_factor))
     filter_image=CloneImage(image,columns,image->rows,MagickTrue,exception);
   else
     filter_image=CloneImage(image,image->columns,rows,MagickTrue,exception);
@@ -3846,8 +3938,10 @@ MagickExport Image *ResizeImage(const Image *image,const size_t columns,
   /*
     Resize image.
   */
+  filter_image->mask_trait=UndefinedPixelTrait;
+  resize_image->mask_trait=UndefinedPixelTrait;
   offset=0;
-  if (x_factor > y_factor)
+  if (x_factor > (CachePenaltyFactor*y_factor))
     {
       span=(MagickSizeType) (filter_image->columns+rows);
       status=HorizontalFilter(resize_filter,image,filter_image,x_factor,span,
@@ -3873,15 +3967,19 @@ MagickExport Image *ResizeImage(const Image *image,const size_t columns,
       resize_image=DestroyImage(resize_image);
       return((Image *) NULL);
     }
+  resize_image->mask_trait=image->mask_trait;
   resize_image->type=image->type;
+#if defined(MAGICKCORE_OPENCL_SUPPORT)
+record_resize_transform:
+#endif
   {
     char
       transform[MagickPathExtent];
 
     (void) FormatLocaleString(transform,MagickPathExtent,
-      "resize %.17gx%.17g %.17gx%.17g",(double) image->columns,
+      "resize %.17gx%.17g %.17gx%.17g %d",(double) image->columns,
       (double) image->rows,(double) resize_image->columns,
-      (double) resize_image->rows);
+      (double) resize_image->rows,(int) filter_type);
     AppendImageProfileProperty(resize_image,"hdrgm","hdrgm:Transform",
       transform,exception);
   }

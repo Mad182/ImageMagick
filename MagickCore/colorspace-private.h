@@ -75,19 +75,11 @@ static inline void ConvertXYZToRGB(const double X,const double Y,const double Z,
   double
     b,
     g,
-    min,
     r;
 
   r=(3.240969941904521*X)+(-1.537383177570093*Y)+(-0.498610760293*Z);
   g=(-0.96924363628087*X)+(1.87596750150772*Y)+(0.041555057407175*Z);
   b=(0.055630079696993*X)+(-0.20397695888897*Y)+(1.056971514242878*Z);
-  min=MagickMin(r,MagickMin(g,b));
-  if (min < 0.0)
-    {
-      r-=min;
-      g-=min;
-      b-=min;
-    }
   *red=EncodePixelGamma((double) QuantumRange*r);
   *green=EncodePixelGamma((double) QuantumRange*g);
   *blue=EncodePixelGamma((double) QuantumRange*b);
@@ -509,7 +501,7 @@ static inline void ConvertHWBToRGB(const double hue,const double whiteness,
       return;
     }
   i=CastDoubleToSsizeT(floor(6.0*hue));
-  f=6.0*hue-i;
+  f=6.0*hue-(double) i;
   if ((i & 0x01) != 0)
     f=1.0-f;
   n=whiteness+f*(v-whiteness);  /* linear interpolation */
@@ -1898,6 +1890,7 @@ static inline MagickBooleanType IsYCbCrCompatibleColorspace(
 }
 
 extern MagickPrivate void
+  ConformPixelInfoColorspace(const Image *,PixelInfo *,ExceptionInfo *),
   ConvertGenericToRGB(const ColorspaceType,const double,const double,
     const double,const double,const IlluminantType,double *,double *,double *),
   ConvertRGBToGeneric(const ColorspaceType,const double,const double,
