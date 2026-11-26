@@ -250,6 +250,10 @@ static Image *ReadVIDEOImage(const ImageInfo *image_info,
       (void) FormatLocaleString(command,MagickPathExtent,
         " -vcodec %s",intermediate_format);
       (void) ConcatenateMagickString(options,command,MagickPathExtent);
+      if ((LocaleNCompare(image_info->magick,"APNG",MagickPathExtent) == 0) &&
+          (LocaleCompare(intermediate_format,"webp") == 0))
+        (void) ConcatenateMagickString(options," -lossless 1",
+          MagickPathExtent);
       AcquireUniqueFilename(read_info->unique);
       (void) AcquireUniqueSymbolicLink(image_info->filename,
         read_info->filename);
@@ -273,6 +277,36 @@ static Image *ReadVIDEOImage(const ImageInfo *image_info,
           (void) ThrowMagickException(exception,GetMagickModule(),DelegateError,
             "VideoDelegateFailed","`%s'",message);
       (void) RelinquishUniqueFileResource(read_info->unique);
+      if ((images != (Image *) NULL) &&
+          (LocaleNCompare(image_info->magick,"APNG",MagickPathExtent) == 0))
+        {
+          MagickBooleanType
+            needs_coalesce;
+
+          needs_coalesce=MagickFalse;
+          for (next=images; next != (Image *) NULL; next=GetNextImageInList(next))
+            if ((next->columns != images->columns) ||
+                (next->rows != images->rows) ||
+                (next->page.x != 0) || (next->page.y != 0) ||
+                ((next->page.width != 0) && (next->columns != next->page.width)) ||
+                ((next->page.height != 0) && (next->rows != next->page.height)))
+              {
+                needs_coalesce=MagickTrue;
+                break;
+              }
+          if (needs_coalesce != MagickFalse)
+            {
+              Image
+                *coalesced;
+
+              coalesced=CoalesceImages(images,exception);
+              if (coalesced != (Image *) NULL)
+                {
+                  images=DestroyImageList(images);
+                  images=coalesced;
+                }
+            }
+        }
       if (images != (Image *) NULL)
         for (next=images; next != (Image *) NULL; next=next->next)
         {
@@ -616,7 +650,9 @@ static MagickBooleanType WriteVIDEOImage(const ImageInfo *image_info,
       for (p=clone_images; p != (Image *) NULL; p=GetNextImageInList(p))
         if ((p->columns != clone_images->columns) ||
             (p->rows != clone_images->rows) ||
-            (p->page.x != 0) || (p->page.y != 0))
+            (p->page.x != 0) || (p->page.y != 0) ||
+            ((p->page.width != 0) && (p->columns != p->page.width)) ||
+            ((p->page.height != 0) && (p->rows != p->page.height)))
           {
             needs_coalesce=MagickTrue;
             break;
@@ -641,6 +677,9 @@ static MagickBooleanType WriteVIDEOImage(const ImageInfo *image_info,
   *write_info->magick='\0';
   status=MagickTrue;
   intermediate_format=GetIntermediateFormat(image_info);
+  if ((LocaleNCompare(image_info->magick,"APNG",MagickPathExtent) == 0) &&
+      (GetImageOption(image_info,"video:intermediate-format") == (const char *) NULL))
+    intermediate_format=intermediate_formats[0]; /* lossless PAM for APNG encode */
   for (p=clone_images; p != (Image *) NULL; p=GetNextImageInList(p))
   {
     char
